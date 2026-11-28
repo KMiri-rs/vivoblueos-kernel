@@ -23,7 +23,9 @@ kernel binary. This script plays the role cargo-miri plays for cargo:
 * every other crate goes to Miri (`KMIRI_MIRI`, default `miri`) for the
   `riscv64gc-unknown-linux-gnu` target;
 * when interpreting, the KMiri machine description (`KMIRI_TOML`) and any
-  extra interpreter flags (`KMIRI_FLAGS`, space separated) are appended.
+  extra interpreter flags (`KMIRI_FLAGS`, space separated) are appended;
+* debug assertions stay as in the native build (see
+  `native_debug_assertions`).
 
 Like `run_rustc.py`, the build script environment named by
 `BUILD_SCRIPT_RUSTC_ENV_FILE` is merged into the compiler environment.
@@ -55,6 +57,40 @@ def has_target(args):
     return any(a == "--target" or a.startswith("--target=") for a in args)
 
 
+def codegen_values(args, name):
+    """Values of the `-C name=...` option, in command-line order."""
+    values = []
+    for i, arg in enumerate(args):
+        if arg == "-C" and i + 1 < len(args):
+            option = args[i + 1]
+        elif arg.startswith("-C") and len(arg) > 2:
+            option = arg[2:]
+        else:
+            continue
+        key, _, value = option.partition("=")
+        if key == name:
+            values.append(value)
+    return values
+
+
+def native_debug_assertions(args):
+    """The flag that keeps the native build's debug-assertions setting.
+
+    GN's Miri mode appends `-Copt-level=0` after the build type's flags.
+    When `-Cdebug-assertions` is not given, rustc decides it from the
+    optimization level: on at level 0, off otherwise; overflow checks and
+    UB checks follow it. A release build (`-Copt-level=z`, no
+    `-Cdebug-assertions`) would therefore run with checks its native build
+    does not have. Return `-Cdebug-assertions=off` in that case, else None.
+    """
+    if codegen_values(args, "debug-assertions"):
+        return None
+    levels = codegen_values(args, "opt-level")
+    if len(levels) >= 2 and levels[-1] == "0" and levels[-2] != "0":
+        return "-Cdebug-assertions=off"
+    return None
+
+
 def main():
     args = sys.argv[1:]
     env = os.environ.copy()
@@ -76,11 +112,15 @@ def main():
     #   `-D warnings` must not turn either into an error.
     # Compiler flags go before any `--`.
     at = args.index("--") if "--" in args else len(args)
-    args = args[:at] + [
+    flags = [
         "-Zunstable-options",
         "-Astable_features",
         "-Adeprecated",
-    ] + args[at:]
+    ]
+    native = native_debug_assertions(args[:at])
+    if native:
+        flags.append(native)
+    args = args[:at] + flags + args[at:]
     if "MIRI_BE_RUSTC" in env:
         command += args
     else:
