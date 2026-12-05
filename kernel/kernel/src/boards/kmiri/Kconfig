@@ -25,3 +25,4 @@ config SOC_KMIRI
     select RISCV
     select HAS_MIE
     select HAS_MTIME
+    select HAS_PLIC

@@ -227,10 +227,13 @@ fn start_thread(ctx_addr: usize) {
 }
 
 // The interrupt causes that riscv's `handle_trap` dispatches on, `mcause`
-// without its interrupt bit. KMiri's CLINT delivers them as these vectors.
+// without its interrupt bit. KMiri's CLINT and PLIC deliver them as these
+// vectors.
 const MSI: u8 = 3;
 #[cfg(has_mtime)]
 const TIMER_INT: u8 = 7;
+#[cfg(has_plic)]
+const EXTERN_INT: u8 = 11;
 
 // riscv points `mtvec` at `trap_entry`; KMiri calls the registered entry with
 // the cause of the interrupt. Every hart runs this and natively writes the same
@@ -251,6 +254,11 @@ extern "Rust" fn irq_entry(vector: u8) {
     unsafe { SAVED_IRQ_ENABLE[id].set(true) };
     sysirq::enter_irq();
     let switched = match vector {
+        #[cfg(has_plic)]
+        EXTERN_INT => {
+            boards::handle_plic_irq();
+            might_switch_context()
+        }
         #[cfg(has_mtime)]
         TIMER_INT => {
             crate::time::handle_clock_interrupt();
