@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#![allow(dropping_copy_types)]
 #![cfg_attr(not(std), no_std)]
 #![cfg_attr(test, feature(custom_test_frameworks))]
 #![cfg_attr(test, test_runner(librs_test_runner))]
@@ -108,13 +109,82 @@ pub unsafe extern "C" fn _Unwind_GetIP(_context: *mut core::ffi::c_void) -> core
 #[cfg(test)]
 use semihosting::println;
 
+// Name-based test selection as in the kernel's
+// kernel_unittest_runner (kernel/kernel/src/lib.rs), so that one test can run alone.
 #[cfg(test)]
-pub fn librs_test_runner(tests: &[&dyn Fn()]) {
+pub trait Testable {
+    fn run(&self);
+    fn name(&self) -> &'static str;
+}
+
+#[cfg(test)]
+impl<T: Fn()> Testable for T {
+    fn run(&self) {
+        self()
+    }
+
+    fn name(&self) -> &'static str {
+        let path = core::any::type_name::<T>();
+        path.split_once("::").map_or(path, |(_krate, name)| name)
+    }
+}
+
+#[cfg(test)]
+struct Selection {
+    cmdline: [u8; 256],
+    len: usize,
+    exact: bool,
+    list: bool,
+}
+
+#[cfg(test)]
+impl Selection {
+    fn from_host() -> Self {
+        let mut selection = Self { cmdline: [0; 256], len: 0, exact: false, list: false };
+        {
+            use semihosting::sys::arm_compat::{sys_get_cmdline, CommandLine};
+            let mut cmdline = CommandLine { ptr: selection.cmdline.as_mut_ptr(), size: 256 };
+            // SAFETY: `ptr` is valid for `size` bytes.
+            if unsafe { sys_get_cmdline(&mut cmdline) }.is_ok() {
+                selection.len = cmdline.size;
+            }
+        }
+        let exact = selection.words().any(|w| w == "--exact");
+        let list = selection.words().any(|w| w == "--list");
+        selection.exact = exact;
+        selection.list = list;
+        selection
+    }
+
+    fn words(&self) -> impl Iterator<Item = &str> {
+        core::str::from_utf8(&self.cmdline[..self.len])
+            .unwrap_or("")
+            .split_ascii_whitespace()
+            .skip(1)
+    }
+
+    fn runs(&self, name: &str) -> bool {
+        let mut filters = self.words().filter(|w| !w.starts_with('-')).peekable();
+        !self.list
+            && (filters.peek().is_none()
+                || filters.any(|f| if self.exact { name == f } else { name.contains(f) }))
+    }
+}
+
+#[cfg(test)]
+pub fn librs_test_runner(tests: &[&dyn Testable]) {
     crate::stdio::init();
+    let selection = Selection::from_host();
+    if selection.list {
+        for test in tests {
+            println!("{}: test", test.name());
+        }
+    }
     println!("Librs unittest started");
-    println!("Running {} tests", tests.len());
-    for test in tests {
-        test();
+    let selected = tests.iter().filter(|t| selection.runs(t.name())).count();
+    println!("Running {} tests", selected);
+    for test in tests.iter().filter(|t| selection.runs(t.name())) {
+        test.run();
     }
     println!("Librs unittest ended");
 
