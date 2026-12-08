@@ -199,3 +199,6 @@ extern "C" fn main() -> i32 {
     librs_test_main();
     0
 }
+
+#[cfg(test)]
+mod kmiri_repro;
