@@ -92,6 +92,11 @@ pub(crate) extern "C" fn disable_local_irq() {
     unsafe { kern_miri_irq_disable() };
 }
 
+// As on riscv: a no-op, the RUNNING -> RETIRED window is covered by the
+// preempt_count check (and the RETIRED check) in `might_switch_context`.
+#[inline]
+pub extern "C" fn disable_irq_when_retiring() {}
+
 #[inline]
 pub(crate) extern "C" fn enable_local_irq() {
     unsafe { kern_miri_irq_enable() };
@@ -287,6 +292,10 @@ fn might_switch_context() -> bool {
     }
     let old = scheduler::current_thread_ref();
     if old.preempt_count() != 0 {
+        return false;
+    }
+    // As riscv's: a thread in `retire_me` leaves through its own switch.
+    if old.state() == thread::RETIRED {
         return false;
     }
     let Some(next) =
