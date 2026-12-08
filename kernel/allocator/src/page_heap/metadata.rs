@@ -35,7 +35,7 @@ pub(crate) enum Kind {
 }
 
 struct AreaAdapter<const I: usize>;
-impl<const I: usize> const Adapter<Area> for AreaAdapter<I> {
+const impl<const I: usize> Adapter<Area> for AreaAdapter<I> {
     fn offset() -> usize {
         assert!(I < 2);
         offset_of!(Area, links) + I * size_of::<AvlLink<Area>>()
