@@ -28,9 +28,11 @@
 #![feature(ptr_as_uninit)]
 #![feature(slice_ptr_get)]
 
+pub mod avl;
 pub mod intrusive;
 pub mod lifetime;
 pub mod list;
+pub mod marker;
 pub mod no_let_underscore;
 pub mod rbtree;
 pub mod ringbuffer;

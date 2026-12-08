@@ -17,23 +17,42 @@
 import os
 import sys
 import argparse
+import shlex
 
-GEN_BLOCK_IMG = r"""
-rm -f {block_img}
-dd if=/dev/zero of={block_img} bs=1M count={block_size}
+GEN_BLOCK_ARGS = r"""
+block_img={block_img}
+snapshot=,snapshot=on
+if [ "$#" -gt 0 ]; then
+  if [ "$#" -ne 2 ] || [ "$1" != "--block-img" ]; then
+    echo "Usage: $0 [--block-img <image>]" >&2
+    exit 2
+  fi
+  block_img="$2"
+  snapshot=""
+{create_default}
+fi
+if [ ! -f "$block_img" ]; then
+  echo "Block image not found: $block_img" >&2
+  exit 2
+fi
+block_args+=(-drive "file=${{block_img//,/,,}},if=none,format=raw${{snapshot}},id=hd")
 """
 
+CREATE_DEFAULT_BLOCK_IMG = """else
+  rm -f -- "$block_img" || exit 1
+  dd if=/dev/zero of="$block_img" bs=1M count={block_size} || exit 1"""
+
 TEST = r"""
-exec {qemu} {semihosting} -M {machine} {qemu_args} {block_args} {net_args} -kernel {image} -nographic -serial \
+exec {qemu} {semihosting} -M {machine} {qemu_args} "${{block_args[@]}}" {net_args} -kernel {image} -nographic -serial \
        file:{logfile} -d int,cpu_reset,guest_errors,unimp -D {syslog}
 """
 
 DBG = r"""
-exec {qemu} {semihosting} -M {machine} {qemu_args} {block_args} {net_args} -kernel {image} -nographic -s -S
+exec {qemu} {semihosting} -M {machine} {qemu_args} "${{block_args[@]}}" {net_args} -kernel {image} -nographic -s -S
 """
 
 DEFAULT = r"""
-exec {qemu} {semihosting} -M {machine} {qemu_args} {block_args} {net_args} -kernel {image} -nographic
+exec {qemu} {semihosting} -M {machine} {qemu_args} "${{block_args[@]}}" {net_args} -kernel {image} -nographic
 """
 
 
@@ -47,19 +66,24 @@ def do_gen(config, template, suffix='', need_log=False):
             os.path.join(config.out_dir, f'{config.name}-qemu{suffix}.syslog'))
     machine = config.machine
     with open(out_file, 'w') as f:
-        f.write(r"#!/bin/bash")
+        f.write("#!/bin/bash\n")
 
-        block_args = ''
-        if config.block_img:
-            dirname = os.path.dirname(config.block_img)
-            os.makedirs(dirname, exist_ok=True)
+        f.write('block_args=()\n')
+        block_img = config.prebuilt_block_img or config.block_img
+        if block_img:
+            create_default = ''
+            if not config.prebuilt_block_img and not config.preserve_block_img:
+                os.makedirs(os.path.dirname(block_img) or '.', exist_ok=True)
+                create_default = CREATE_DEFAULT_BLOCK_IMG.format(
+                    block_size=config.block_size)
             f.write(
-                GEN_BLOCK_IMG.format(block_img=config.block_img,
-                                     block_size=config.block_size))
-            block_args += f'-drive file={config.block_img},if=none,format=raw,id=hd'
+                GEN_BLOCK_ARGS.format(block_img=shlex.quote(block_img),
+                                      create_default=create_default))
 
         if config.block_args:
-            block_args += ' ' + config.block_args
+            block_args = ' '.join(
+                shlex.quote(arg) for arg in shlex.split(config.block_args))
+            f.write(f'block_args+=({block_args})\n')
 
         if not need_log:
             f.write(
@@ -70,7 +94,6 @@ def do_gen(config, template, suffix='', need_log=False):
                     machine=machine,
                     qemu_args=''
                     if not config.qemu_args != "" else config.qemu_args,
-                    block_args=block_args,
                     net_args='' if not config.net_args else config.net_args,
                     image=os.path.abspath(config.image)))
         else:
@@ -82,7 +105,6 @@ def do_gen(config, template, suffix='', need_log=False):
                     '-accel tcg -semihosting-config enable=on',
                     qemu_args=''
                     if config.qemu_args != "" else config.qemu_args,
-                    block_args=block_args,
                     net_args='' if not config.net_args else config.net_args,
                     logfile=logfile,
                     syslog=syslog,
@@ -112,8 +134,18 @@ def main():
     parser.add_argument("--out_dir", help="Output directory", required=True)
     parser.add_argument("--qemu_args", help="Extra qmeu args", default="")
     parser.add_argument("--block_img", help="Add block image", default="")
+    parser.add_argument(
+        "--preserve_block_img",
+        help="Attach an existing block image without recreating it",
+        action='store_true',
+        default=False)
+    parser.add_argument("--prebuilt_block_img",
+                        help="Use a pre-populated block image verbatim "
+                        "(no dd); content placed at build time survives",
+                        default="")
     parser.add_argument("--block_size",
                         help="Specify block image size",
+                        type=int,
                         default=32)
     parser.add_argument("--block_args",
                         help="Args for block device",

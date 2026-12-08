@@ -64,10 +64,13 @@ pub(crate) mod drivers;
 pub mod error;
 pub mod ffi;
 pub mod irq;
+#[cfg(loader_backend)]
+pub mod loader;
 pub mod logger;
 pub mod mm;
 #[cfg(enable_net)]
 pub mod net;
+#[cfg(enable_process)]
 pub mod process;
 pub mod scheduler;
 pub mod support;
@@ -134,7 +137,7 @@ mod tests {
     };
     #[cfg(use_defmt)]
     use defmt_rtt as _;
-    use spin::Lazy;
+    use spin::LazyLock;
     use thread::{Entry, SystemThreadStorage, Thread, ThreadKind, ThreadNode};
 
     #[used]
@@ -207,6 +210,7 @@ mod tests {
         // this the test thread's `current_process()` would return `None`. Link it
         // to the root process (created at boot) so the thread has an owning
         // process.
+        #[cfg(enable_process)]
         if !crate::process::ProcessManager::get()
             .root_process()
             .add_thread(t)
@@ -228,6 +232,7 @@ mod tests {
             Entry::C(test_main),
             ThreadKind::Normal,
         );
+        #[cfg(enable_process)]
         if !crate::process::ProcessManager::get()
             .root_process()
             .add_thread(t.clone())
@@ -497,7 +502,10 @@ mod tests {
 
     static SEMA_CLEANUP_COUNTER: CleanupCounter = CleanupCounter::new();
     static mut SEMA_COUNTER: usize = 0usize;
-    static SEMA: sync::semaphore::Semaphore = sync::semaphore::Semaphore::new();
+    // Arc-loaded: blocking paths call `arc_self`.
+    static_arc! {
+        SEMA(sync::semaphore::Semaphore, sync::semaphore::Semaphore::new()),
+    }
 
     extern "C" fn test_semaphore() {
         SEMA.acquire_notimeout::<scheduler::InsertToEnd>();
@@ -590,7 +598,7 @@ mod tests {
         MUTEX_CLEANUP.spin_until_eq(l);
     }
 
-    static MQUEUE: Lazy<Arc<sync::mqueue::MessageQueue>> = Lazy::new(|| {
+    static MQUEUE: LazyLock<Arc<sync::mqueue::MessageQueue>> = LazyLock::new(|| {
         Arc::new(
             sync::mqueue::MessageQueue::new(4, 2, ptr::null_mut()).expect("mqueue lazy static"),
         )
@@ -1083,7 +1091,10 @@ mod tests {
     #[cfg(event_flags)]
     static EVENT_COUNTER: AtomicUsize = AtomicUsize::new(0);
     #[cfg(event_flags)]
-    static EVENT: sync::event_flags::EventFlags = sync::event_flags::EventFlags::new();
+    // Arc-loaded: blocking waits call `arc_self`.
+    static_arc! {
+        EVENT(sync::event_flags::EventFlags, sync::event_flags::EventFlags::new()),
+    }
     #[cfg(event_flags)]
     extern "C" fn test_event_flags() {
         EVENT.wait::<scheduler::InsertToEnd>(
