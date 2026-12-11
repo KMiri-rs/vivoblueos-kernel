@@ -561,9 +561,6 @@ impl SocketMsghdr {
     }
 
     pub fn packet_len(&self) -> Option<usize> {
-        if self.msg_iov.is_null() || self.msg_iovlen == 0 {
-            return Some(0);
-        }
         unsafe { core::slice::from_raw_parts(self.msg_iov, self.msg_iovlen as usize) }
             .iter()
             .map(|iov| iov.iov_len)
@@ -571,7 +568,7 @@ impl SocketMsghdr {
     }
 
     pub fn parse_icmp_identifier(&self) -> Option<u16> {
-        if self.msg_iov.is_null() || self.msg_iovlen == 0 {
+        if self.msg_iovlen == 0 {
             return None;
         }
 
@@ -592,9 +589,6 @@ impl SocketMsghdr {
 
         for i in 0..self.msg_iovlen {
             let vec = unsafe { &*self.msg_iov.add(i) };
-            if vec.iov_base.is_null() || vec.iov_len == 0 {
-                continue;
-            }
             let data = unsafe {
                 core::slice::from_raw_parts(vec.iov_base as *const u8, vec.iov_len as usize)
             };
