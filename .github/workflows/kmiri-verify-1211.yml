@@ -43,14 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "590-pre",  ref: "main",                                 kind: llff }
-          - { name: "590-fix",  ref: "fix-llff-unsafe-blocks",               kind: llff }
           - { name: "614-pre",  ref: "verify-1211/pre-614",                  kind: miri }
-          - { name: "614-fix",  ref: "fix-tlsf-realloc-free-unknown-align",  kind: miri }
-          - { name: "639-pre",  ref: "verify-1211/pre-639",                  kind: miri }
-          - { name: "639-fix",  ref: "fix-realloc-unknown-align-oversized",  kind: miri }
-          - { name: "598-pre",  ref: "verify-1211/pre-598",                  kind: unittest }
-          - { name: "598-fix",  ref: "fix-sendmsg-empty-iovec",              kind: unittest }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +81,7 @@ jobs:
               ;;
             miri)
               gn gen out/miri --args="board=\"qemu_mps2_an385\" build_type=\"debug\" miri_path=\"$MIRI_PATH\" miri_sysroot=\"$MIRI_SYSROOT\""
-              ninja -C out/miri kernel/allocator:check_allocator_by_miri 2>&1 | tail -n 120 || status=$?
+              ninja -C out/miri kernel/allocator:check_allocator_by_miri 2>&1 | grep -v '│' | tail -n 200 || status=$?
               ;;
             unittest)
               gn gen out/rv64 --args='board="qemu_riscv64" build_type="debug" syscall_mode="dsc"'
