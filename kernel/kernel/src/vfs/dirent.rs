@@ -22,7 +22,7 @@ use crate::{
 use core::{
     ffi::{CStr, FromBytesUntilNulError},
     marker::PhantomData,
-    mem::{align_of, offset_of, size_of},
+    mem::{align_of, offset_of, size_of, transmute},
 };
 
 /// File type enum
@@ -56,19 +56,8 @@ impl From<InodeFileType> for DirentType {
 }
 
 impl From<u8> for DirentType {
-    /// Bytes that are not a known `d_type` value map to `Unknown`.
     fn from(value: u8) -> Self {
-        match value {
-            1 => DirentType::Fifo,
-            2 => DirentType::Chr,
-            4 => DirentType::Dir,
-            6 => DirentType::Blk,
-            8 => DirentType::Reg,
-            10 => DirentType::Lnk,
-            12 => DirentType::Sock,
-            14 => DirentType::Wht,
-            _ => DirentType::Unknown,
-        }
+        unsafe { transmute(value) }
     }
 }
 
@@ -127,7 +116,7 @@ impl Dirent {
 
     /// Get the file type
     pub fn type_(&self) -> DirentType {
-        DirentType::from(self.d_type)
+        unsafe { transmute(self.d_type) }
     }
 
     /// Get the length of the dirent
