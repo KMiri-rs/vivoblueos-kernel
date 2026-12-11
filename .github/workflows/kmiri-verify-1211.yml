@@ -1,0 +1,99 @@
+# Fork-only verification for the KMiri-rs fix PRs of 2026-12-11.
+# Each case checks out one ref and runs one command in the official image.
+# "pre" refs carry only the new test (expected to fail), "fix" refs the fix
+# and the test (expected to pass). Not meant for upstream.
+name: kmiri-verify-1211
+on:
+  push:
+    branches: [kmiri-verify-1211]
+permissions:
+  contents: read
+jobs:
+  deps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: ghcr.io/vivoblueos/kernel:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Resolve Rust dependencies
+        run: |
+          export PATH="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin:$PATH"
+          mkdir -p out/host-tools
+          cargo install --path external/gnrt --locked --bin gnrt --target-dir out/host-tools/cargo
+          cp "$(command -v gnrt)" out/host-tools/gnrt
+          out/host-tools/gnrt sync --all
+          tar -czf out/rust-dependencies.tar.gz external/vendor out/host-tools/gnrt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-dependencies
+          path: out/rust-dependencies.tar.gz
+          compression-level: 0
+          retention-days: 3
+  case:
+    needs: deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: ghcr.io/vivoblueos/kernel:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "590-pre",  ref: "main",                                 kind: llff }
+          - { name: "590-fix",  ref: "fix-llff-unsafe-blocks",               kind: llff }
+          - { name: "614-pre",  ref: "verify-1211/pre-614",                  kind: miri }
+          - { name: "614-fix",  ref: "fix-tlsf-realloc-free-unknown-align",  kind: miri }
+          - { name: "639-pre",  ref: "verify-1211/pre-639",                  kind: miri }
+          - { name: "639-fix",  ref: "fix-realloc-unknown-align-oversized",  kind: miri }
+          - { name: "598-pre",  ref: "verify-1211/pre-598",                  kind: unittest }
+          - { name: "598-fix",  ref: "fix-sendmsg-empty-iovec",              kind: unittest }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-dependencies
+          path: out
+      - run: tar -xzf out/rust-dependencies.tar.gz
+      - name: Run case
+        shell: bash
+        env:
+          MIRI_PATH: /opt/sysroot/usr/local/bin/miri
+          MIRI_SYSROOT: /opt/sysroot/usr/local/lib/rustlib/x86_64-unknown-linux-gnu/miri-sysroot
+        run: |
+          set -o pipefail
+          git log --oneline -1 || true
+          status=0
+          case "${{ matrix.kind }}" in
+            llff)
+              f=kernel/kconfig/config/qemu_riscv64/debug/defconfig
+              sed -i -e 's/^CONFIG_ALLOCATOR_SLAB_DYNAMIC=y/# CONFIG_ALLOCATOR_SLAB_DYNAMIC is not set/' \
+                     -e 's/^CONFIG_ALLOCATOR_BUDDY=y/# CONFIG_ALLOCATOR_BUDDY is not set/' \
+                     -e 's/^# CONFIG_ALLOCATOR_LLFF is not set/CONFIG_ALLOCATOR_LLFF=y/' \
+                     -e 's/^CONFIG_ALLOCATOR="slab_dynamic"/CONFIG_ALLOCATOR="llff"/' "$f"
+              grep -E 'ALLOCATOR' "$f"
+              gn gen out/rv64 --args='board="qemu_riscv64" build_type="debug" syscall_mode="dsc"'
+              ninja -C out/rv64 default 2>&1 | tail -n 60 || status=$?
+              if [ "$status" = 0 ]; then
+                echo "=== build ok; unit tests with LLFF (informational)"
+                ninja -C out/rv64 kernel/kernel:run_unittest 2>&1 | tail -n 80 || echo "UNITTEST_EXIT=$?"
+              fi
+              ;;
+            miri)
+              gn gen out/miri --args="board=\"qemu_mps2_an385\" build_type=\"debug\" miri_path=\"$MIRI_PATH\" miri_sysroot=\"$MIRI_SYSROOT\""
+              ninja -C out/miri kernel/allocator:check_allocator_by_miri 2>&1 | tail -n 120 || status=$?
+              ;;
+            unittest)
+              gn gen out/rv64 --args='board="qemu_riscv64" build_type="debug" syscall_mode="dsc"'
+              ninja -C out/rv64 kernel/kernel:run_unittest 2>&1 | tail -n 120 || status=$?
+              ;;
+          esac
+          echo "CASE_EXIT=$status"
+          exit $status
