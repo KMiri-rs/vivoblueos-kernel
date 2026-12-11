@@ -116,7 +116,9 @@ pub unsafe extern "C" fn mq_receive(
     msg_len: size_t,
     msg_prio: *mut c_uint,
 ) -> c_int {
-    unsafe { mq_timedreceive(mqdes, msg_ptr, msg_len, msg_prio, ptr::null()) }
+    unsafe { Sys::mq_timedsend(mqdes, msg_ptr, msg_len, *msg_prio, ptr::null()) }
+        .map(|_| 0)
+        .syscall_failed()
 }
 
 #[unsafe(no_mangle)]
