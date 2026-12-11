@@ -137,6 +137,42 @@ fn tlsf_allocate_reallocate_and_coalesce() {
 }
 
 #[test]
+fn tlsf_reallocate_unknown_align_moves_an_over_aligned_block() {
+    let mut arena = [MaybeUninit::uninit(); SMALL_ARENA_SIZE];
+    let mut heap: Tlsf<'_, u32, u32, 16, 16> = Tlsf::new();
+    heap.insert_free_block(&mut arena);
+    let initial_largest = heap.get_max_free_block_size();
+
+    // An alignment of at least `GRANULARITY` leaves padding between the block
+    // header and the payload. The neighbour keeps the block from growing in
+    // place, so `reallocate_unknown_align` has to move it and free the old one.
+    let old_layout = layout(64, 64);
+    let pointer = heap.allocate(&old_layout).expect("TLSF allocation failed");
+    let neighbour_layout = layout(64, 8);
+    let neighbour = heap
+        .allocate(&neighbour_layout)
+        .expect("TLSF allocation failed");
+    let allocation = LiveAllocation {
+        ptr: pointer,
+        layout: old_layout,
+        tag: 0x6b,
+    };
+    unsafe { fill(&allocation) };
+
+    let new_pointer =
+        unsafe { heap.reallocate_unknown_align(pointer, 1024) }.expect("TLSF reallocation failed");
+    assert_ne!(new_pointer, pointer, "the block was expected to move");
+    for offset in 0..old_layout.size() {
+        assert_eq!(unsafe { new_pointer.as_ptr().add(offset).read() }, 0x6b);
+    }
+
+    unsafe { heap.deallocate_unknown_align(new_pointer) };
+    unsafe { heap.deallocate(neighbour, neighbour_layout.align()) };
+    assert_eq!(heap.allocated(), 0);
+    assert_eq!(heap.get_max_free_block_size(), initial_largest);
+}
+
+#[test]
 fn tlsf_deterministic_stress() {
     for seed in [0xc0ff_ee11, 0xdead_beef] {
         let mut arena = [MaybeUninit::uninit(); SMALL_ARENA_SIZE];
@@ -336,6 +372,52 @@ fn slab_heap_cross_class_reallocate() {
     }
     unsafe { heap.deallocate(new_pointer, &new_layout) };
     assert_eq!(heap.allocated(), 0);
+}
+
+// `realloc(p, SIZE_MAX)` has to fail and leave `p` alone. A size that does
+// not fit in a `Layout` must not reach `Layout::from_size_align_unchecked`.
+#[test]
+fn reallocate_unknown_align_rejects_sizes_beyond_isize_max() {
+    let small = layout(16, 8);
+
+    let mut arena = [MaybeUninit::uninit(); SMALL_ARENA_SIZE];
+    let mut tlsf: Tlsf<'_, u32, u32, 16, 16> = Tlsf::new();
+    tlsf.insert_free_block(&mut arena);
+    let pointer = tlsf.allocate(&small).expect("TLSF allocation failed");
+    for new_size in [usize::MAX, isize::MAX as usize] {
+        assert!(unsafe { tlsf.reallocate_unknown_align(pointer, new_size) }.is_none());
+    }
+    unsafe { tlsf.deallocate(pointer, small.align()) };
+    assert_eq!(tlsf.allocated(), 0);
+
+    static mut LLFF_ARENA: Arena<SMALL_ARENA_SIZE> =
+        Arena([const { MaybeUninit::uninit() }; SMALL_ARENA_SIZE]);
+    let mut llff = LlffHeap::from_slice(unsafe { static_arena(addr_of_mut!(LLFF_ARENA)) });
+    let pointer = llff
+        .allocate_first_fit(&small)
+        .expect("LLFF allocation failed");
+    for new_size in [usize::MAX, isize::MAX as usize] {
+        assert!(unsafe { llff.realloc_unknown_align(pointer, new_size) }.is_none());
+    }
+    unsafe { llff.deallocate(pointer, &small) };
+    assert_eq!(llff.allocated(), 0);
+
+    type TestHeap = SlabHeap<1, 1, 1, 1, 1, 1, 1, 1, 1, 1>;
+    let mut slab_arena = Arena([MaybeUninit::uninit(); LARGE_ARENA_SIZE]);
+    let slab_arena = &mut slab_arena.0[..];
+    let mut slab = TestHeap::new();
+    unsafe {
+        slab.init(
+            slab_arena.as_mut_ptr().expose_provenance(),
+            slab_arena.len(),
+        )
+    };
+    let pointer = slab.allocate(&small).expect("SlabHeap allocation failed");
+    for new_size in [usize::MAX, isize::MAX as usize] {
+        assert!(unsafe { slab.reallocate_unknown_align(pointer, new_size) }.is_none());
+    }
+    unsafe { slab.deallocate(pointer, &small) };
+    assert_eq!(slab.allocated(), 0);
 }
 
 #[cfg(allocator = "slab_dynamic")]
