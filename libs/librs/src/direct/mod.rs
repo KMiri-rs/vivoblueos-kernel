@@ -238,15 +238,8 @@ pub unsafe extern "C" fn scandir(
         }
         -1
     } else {
-        // An empty `Vec` has no allocation, only a dangling pointer, and the
-        // caller frees `*namelist`. Store NULL then, which `free` accepts.
-        let list = if vec.is_empty() {
-            ptr::null_mut()
-        } else {
-            vec.leak().as_mut_ptr() as *mut *mut libc::dirent
-        };
         unsafe {
-            *namelist = list;
+            *namelist = vec.leak().as_mut_ptr() as *mut *mut libc::dirent;
         }
 
         ERRNO.set(old_errno);
