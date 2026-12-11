@@ -43,7 +43,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "614-pre",  ref: "verify-1211/pre-614",                  kind: miri }
+          - { name: "601-pre",  ref: "verify-1211/pre-601",          kind: unittest }
+          - { name: "601-fix",  ref: "fix-dirent-type-from-u8",      kind: unittest }
+          - { name: "651-pre",  ref: "verify-1211/pre-651",          kind: librs }
+          - { name: "651-fix",  ref: "fix-scandir-empty-namelist",   kind: librs }
+          - { name: "650-pre",  ref: "verify-1211/pre-650",          kind: librs }
+          - { name: "650-fix",  ref: "fix-mq-receive",               kind: librs }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -85,7 +90,15 @@ jobs:
               ;;
             unittest)
               gn gen out/rv64 --args='board="qemu_riscv64" build_type="debug" syscall_mode="dsc"'
-              ninja -C out/rv64 kernel/kernel:run_unittest 2>&1 | tail -n 120 || status=$?
+              ninja -C out/rv64 kernel/kernel:run_unittest > run.log 2>&1 || status=$?
+              grep -n -A6 -E 'dirent_type_from_u8|panicked|error' run.log | head -n 60 || true
+              tail -n 30 run.log
+              ;;
+            librs)
+              gn gen out/rv64 --args='board="qemu_riscv64" build_type="debug" syscall_mode="dsc"'
+              ninja -C out/rv64 libs/librs:check_librs > run.log 2>&1 || status=$?
+              grep -n -A6 -E 'scandir|mq_receive|panicked|error' run.log | head -n 80 || true
+              tail -n 30 run.log
               ;;
           esac
           echo "CASE_EXIT=$status"
