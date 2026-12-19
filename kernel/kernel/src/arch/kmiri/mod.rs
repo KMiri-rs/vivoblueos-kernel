@@ -45,7 +45,7 @@ unsafe extern "Rust" {
     fn kern_miri_context_switch(thread: usize);
     fn kern_miri_jump(pc: usize, regs: *const usize, nregs: usize) -> !;
     fn kern_miri_register_irq_entry(entry: extern "Rust" fn(u8));
-    fn kern_miri_wait_for_interrupt();
+    fn kern_miri_wait_for_interrupt(enable_irq: bool);
     fn kern_miri_start_cpu(
         cpu: usize,
         entry: extern "Rust" fn(usize),
@@ -119,10 +119,10 @@ pub(crate) extern "C" fn enable_local_irq_restore(old: usize) {
 }
 
 // riscv waits for an interrupt with `wfi`, which leaves the interrupt enable
-// bit alone.
+// bit alone: `false`, the interrupt enable bit is not turned on.
 #[inline]
 pub(crate) extern "C" fn idle() {
-    unsafe { kern_miri_wait_for_interrupt() };
+    unsafe { kern_miri_wait_for_interrupt(false) };
 }
 
 // The address of a local of the caller's frame, i.e. a value inside the
