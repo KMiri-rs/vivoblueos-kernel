@@ -36,13 +36,13 @@ unsafe extern "Rust" {
     fn kern_miri_irq_disable();
     fn kern_miri_irq_enable();
     fn kern_miri_current_cpu() -> usize;
-    fn miri_create_new_thread(
+    fn kern_miri_context_create(
         func: fn(usize),
         arg: usize,
         stack_end: usize,
         stack_size: usize,
     ) -> usize;
-    fn miri_switch_to(thread: usize);
+    fn kern_miri_context_switch(thread: usize);
     fn kern_miri_jump(pc: usize, regs: *const usize, nregs: usize) -> !;
     fn kern_miri_register_irq_entry(entry: extern "Rust" fn(u8));
     fn kern_miri_wait_for_interrupt();
@@ -330,7 +330,7 @@ fn switch_in_trap(hook: *mut ContextSwitchHookHolder) {
     let thread = if next_ctx.tp == 0 {
         // Below its initial context, the rest of the stack is the thread's.
         let stack_size = next_sp - next.stack_base();
-        unsafe { miri_create_new_thread(start_thread, next_sp, next_sp, stack_size) }
+        unsafe { kern_miri_context_create(start_thread, next_sp, next_sp, stack_size) }
     } else if next_ctx.mepc == resume_in_switch_pc() {
         next_ctx.tp
     } else {
@@ -340,7 +340,7 @@ fn switch_in_trap(hook: *mut ContextSwitchHookHolder) {
         );
     };
     unsafe { RUNNING_THREAD[id].set(thread) };
-    unsafe { miri_switch_to(thread) };
+    unsafe { kern_miri_context_switch(thread) };
     // Switched back to: the thread that switched here left its hook to run.
     let sp = finish_switch();
     debug_assert_eq!(sp, old_sp);
@@ -365,9 +365,9 @@ pub(crate) extern "C" fn start_schedule(cont: extern "C" fn() -> !) {
     current.reset_saved_sp();
     let sp = current.saved_sp();
     let stack_size = sp - current.stack_base();
-    let thread = unsafe { miri_create_new_thread(enter_schedule, cont as usize, sp, stack_size) };
+    let thread = unsafe { kern_miri_context_create(enter_schedule, cont as usize, sp, stack_size) };
     unsafe { RUNNING_THREAD[current_cpu_id()].set(thread) };
-    unsafe { miri_switch_to(thread) };
+    unsafe { kern_miri_context_switch(thread) };
 }
 
 pub(crate) extern "C" fn switch_stack(
