@@ -35,6 +35,7 @@ unsafe extern "Rust" {
     fn kern_miri_irq_is_enabled() -> bool;
     fn kern_miri_irq_disable();
     fn kern_miri_irq_enable();
+    fn kern_miri_irq_source_set_enabled(vector: u8, enabled: bool);
     fn kern_miri_current_cpu() -> usize;
     fn kern_miri_context_create(
         func: fn(usize),
@@ -469,8 +470,10 @@ macro_rules! arch_bootstrap {
         #[unsafe(no_mangle)]
         fn miri_start(_argc: isize, _argv: *const *const u8) -> isize {
             extern "Rust" fn secondary_hart(_: usize) {
+                $crate::arch::kmiri::bootstrap();
                 $cont();
             }
+            $crate::arch::kmiri::bootstrap();
             let stack_end = core::ptr::addr_of!($stack_end) as usize;
             $crate::arch::kmiri::start_secondary_harts(stack_end, secondary_hart);
             $cont();
@@ -478,6 +481,17 @@ macro_rules! arch_bootstrap {
         }
         core::arch::naked_asm!("unimp")
     };
+}
+
+// riscv's `bootstrap`, which every hart runs before `$cont`: with `has_mie`
+// it sets MSIE, MTIE and MEIE in its `mie`, the bits of the interrupts with
+// causes 3, 7 and 11. KMiri keeps a `mie` per CPU; this sets those bits in the
+// current CPU's.
+pub fn bootstrap() {
+    #[cfg(has_mie)]
+    for vector in [3, 7, 11] {
+        unsafe { kern_miri_irq_source_set_enabled(vector, true) };
+    }
 }
 
 /// Per-hart boot stack size, as on riscv.
