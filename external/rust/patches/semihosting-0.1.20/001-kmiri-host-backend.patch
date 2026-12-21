@@ -1,23 +1,23 @@
 # Patch: Run on the KMiri interpreter's primitives when it interprets the kernel.
-# Reason: The riscv backend issues the semihosting trap with inline asm,
+# Reason: The native backends issue the semihosting trap with inline asm,
 # which an interpreter cannot execute. Under cfg(miri) the operations behind
 # this crate's output, command line and exit go to the interpreter's console,
 # command line and power-off primitives instead. Native builds are unchanged.
 
 --- a/src/sys/arm_compat/syscall/mod.rs
 +++ b/src/sys/arm_compat/syscall/mod.rs
-@@ -6,7 +6,11 @@
- #[allow(clippy::needless_pass_by_value)]
- #[cfg_attr(target_arch = "aarch64", path = "aarch64.rs")]
+@@ -8,7 +8,12 @@
  #[cfg_attr(target_arch = "arm", path = "arm.rs")]
--#[cfg_attr(any(target_arch = "riscv32", target_arch = "riscv64"), path = "riscv.rs")]
-+#[cfg_attr(
-+    all(not(miri), any(target_arch = "riscv32", target_arch = "riscv64")),
-+    path = "riscv.rs"
-+)]
-+#[cfg_attr(all(miri, any(target_arch = "riscv32", target_arch = "riscv64")), path = "miri.rs")]
+ #[cfg_attr(any(target_arch = "riscv32", target_arch = "riscv64"), path = "riscv.rs")]
  #[cfg_attr(target_arch = "xtensa", path = "xtensa.rs")]
++#[cfg(not(miri))]
  mod arch;
++// Under an interpreter, for whichever target it interprets the kernel.
++#[cfg(miri)]
++#[path = "miri.rs"]
++mod arch;
+ 
+ pub use crate::sys::reg::{ParamRegR, ParamRegW, RetReg};
  
 --- /dev/null
 +++ b/src/sys/arm_compat/syscall/miri.rs
