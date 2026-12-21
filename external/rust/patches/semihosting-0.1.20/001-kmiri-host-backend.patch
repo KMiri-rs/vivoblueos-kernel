@@ -1,43 +1,100 @@
-# Patch: Select a host-call backend when the kernel is interpreted by KMiri.
-# Reason: The riscv backend issues the semihosting trap with inline asm,
-# which an interpreter cannot execute. Under cfg(miri) the same operation
-# number and parameter block are handed to the interpreter's
-# kern_miri_semihosting host function instead. Native builds are unchanged.
+# Patch: Run on the KMiri interpreter's primitives when it interprets the kernel.
+# Reason: The native backends issue the semihosting trap with inline asm,
+# which an interpreter cannot execute. Under cfg(miri) the operations behind
+# this crate's output, command line and exit go to the interpreter's console,
+# command line and power-off primitives instead. Native builds are unchanged.
 
 --- a/src/sys/arm_compat/syscall/mod.rs
 +++ b/src/sys/arm_compat/syscall/mod.rs
-@@ -6,7 +6,11 @@
- #[allow(clippy::needless_pass_by_value)]
- #[cfg_attr(target_arch = "aarch64", path = "aarch64.rs")]
+@@ -8,7 +8,12 @@
  #[cfg_attr(target_arch = "arm", path = "arm.rs")]
--#[cfg_attr(any(target_arch = "riscv32", target_arch = "riscv64"), path = "riscv.rs")]
-+#[cfg_attr(
-+    all(not(miri), any(target_arch = "riscv32", target_arch = "riscv64")),
-+    path = "riscv.rs"
-+)]
-+#[cfg_attr(all(miri, any(target_arch = "riscv32", target_arch = "riscv64")), path = "miri.rs")]
+ #[cfg_attr(any(target_arch = "riscv32", target_arch = "riscv64"), path = "riscv.rs")]
  #[cfg_attr(target_arch = "xtensa", path = "xtensa.rs")]
++#[cfg(not(miri))]
  mod arch;
++// Under an interpreter, for whichever target it interprets the kernel.
++#[cfg(miri)]
++#[path = "miri.rs"]
++mod arch;
+ 
+ pub use crate::sys::reg::{ParamRegR, ParamRegW, RetReg};
  
 --- /dev/null
 +++ b/src/sys/arm_compat/syscall/miri.rs
-@@ -0,0 +1,19 @@
-+// Host-call backend used when running under the KMiri interpreter.
+@@ -0,0 +1,76 @@
++// Backend used when running under the KMiri interpreter: the operations behind
++// this crate's output, command line and exit, on the interpreter's primitives.
 +
-+use core::ffi::c_void;
++use core::{
++    ffi::c_void,
++    ptr::{copy_nonoverlapping, null_mut, with_exposed_provenance, without_provenance_mut},
++};
 +
 +use super::{OperationNumber, ParamRegR, ParamRegW, RetReg};
 +
-+extern "C" {
-+    fn kern_miri_semihosting(op: usize, param: *mut c_void) -> *mut c_void;
++extern "Rust" {
++    fn kern_miri_console_write(ptr: *const u8, len: usize);
++    fn kern_miri_power_off(code: u32) -> !;
++    fn kern_miri_cmdline(len: *mut usize) -> usize;
++}
++
++const OPEN: u32 = OperationNumber::SYS_OPEN.0;
++const CLOSE: u32 = OperationNumber::SYS_CLOSE.0;
++const WRITE: u32 = OperationNumber::SYS_WRITE.0;
++const GET_CMDLINE: u32 = OperationNumber::SYS_GET_CMDLINE.0;
++const EXIT: u32 = OperationNumber::SYS_EXIT.0;
++
++// `ADP_Stopped_ApplicationExit`: a normal exit.
++const APPLICATION_EXIT: usize = 0x20026;
++
++// The parameter block of an operation: one word a field.
++unsafe fn field(param: *const c_void, index: usize) -> *mut c_void {
++    unsafe { param.cast::<*mut c_void>().add(index).read() }
 +}
 +
 +#[inline]
 +pub unsafe fn syscall(number: OperationNumber, parameter: ParamRegW<'_>) -> RetReg {
-+    unsafe { RetReg(kern_miri_semihosting(number.0 as usize, parameter.0)) }
++    let param = parameter.0;
++    unsafe {
++        match number.0 {
++            // Block: buffer, its size. Success is 0: the buffer then holds the
++            // command line and the size is its length without the NUL.
++            GET_CMDLINE => {
++                let mut len = 0;
++                let cmdline = with_exposed_provenance::<u8>(kern_miri_cmdline(&mut len));
++                if len >= field(param, 1).addr() {
++                    return RetReg(without_provenance_mut(usize::MAX));
++                }
++                let buf = field(param, 0).cast::<u8>();
++                copy_nonoverlapping(cmdline, buf, len);
++                buf.add(len).write(0);
++                param.cast::<usize>().add(1).write(len);
++                RetReg(null_mut())
++            }
++            _ => unimplemented!("{number:?} under KMiri"),
++        }
++    }
 +}
 +
 +#[inline]
 +pub unsafe fn syscall_readonly(number: OperationNumber, parameter: ParamRegR<'_>) -> RetReg {
-+    unsafe { RetReg(kern_miri_semihosting(number.0 as usize, parameter.0.cast_mut())) }
++    let param = parameter.0;
++    unsafe {
++        match number.0 {
++            // The console is the only file: any handle but 0 will do.
++            OPEN => RetReg(without_provenance_mut(1)),
++            CLOSE => RetReg(null_mut()),
++            // Block: handle, buffer, length. Returns how many bytes are left.
++            WRITE => {
++                kern_miri_console_write(field(param, 1).cast(), field(param, 2).addr());
++                RetReg(null_mut())
++            }
++            // Block, on a 64-bit target: reason, status.
++            EXIT => {
++                let normal = field(param, 0).addr() == APPLICATION_EXIT;
++                kern_miri_power_off(if normal { field(param, 1).addr() as u8 as u32 } else { 1 })
++            }
++            _ => unimplemented!("{number:?} under KMiri"),
++        }
++    }
 +}

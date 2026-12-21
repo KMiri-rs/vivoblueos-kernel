@@ -23,7 +23,8 @@ kernel binary. This script plays the role cargo-miri plays for cargo:
 * every other crate goes to Miri (`KMIRI_MIRI`, default `miri`) for the
   `riscv64gc-unknown-linux-gnu` target;
 * when interpreting, the KMiri machine description (`KMIRI_TOML`) and any
-  extra interpreter flags (`KMIRI_FLAGS`, space separated) are appended;
+  extra interpreter flags (`KMIRI_FLAGS`, space separated) are appended, and
+  the program arguments become the kernel's command line (`with_cmdline`);
 * debug assertions stay as in the native build (see
   `native_debug_assertions`).
 
@@ -31,6 +32,7 @@ Like `run_rustc.py`, the build script environment named by
 `BUILD_SCRIPT_RUSTC_ENV_FILE` is merged into the compiler environment.
 """
 
+import json
 import os
 from pathlib import Path
 import shlex
@@ -91,6 +93,19 @@ def native_debug_assertions(args):
     return None
 
 
+def with_cmdline(toml, cmdline):
+    """The machine description `toml` with the kernel's command line in it.
+
+    The file is in memory and stays open for the interpreter, which replaces
+    this process.
+    """
+    fd = os.memfd_create("kmiri.toml", 0)
+    text = Path(toml).read_text(encoding="utf-8")
+    with open(fd, "w", encoding="utf-8", closefd=False) as file:
+        file.write(f"cmdline = {json.dumps(cmdline)}\n{text}")
+    return f"/proc/self/fd/{fd}"
+
+
 def main():
     args = sys.argv[1:]
     env = os.environ.copy()
@@ -124,19 +139,19 @@ def main():
     if "MIRI_BE_RUSTC" in env:
         command += args
     else:
-        # Interpreting: program arguments follow `--`; interpreter flags must
-        # come before it.
+        # Interpreting: program arguments follow `--`.
         if "--" in args:
             split = args.index("--")
-            head, tail = args[:split], args[split:]
+            head, tail = args[:split], args[split + 1:]
         else:
             head, tail = args, []
         extra = []
         toml = env.get("KMIRI_TOML")
         if toml:
+            toml = with_cmdline(toml, " ".join(["kernel", *tail]))
             extra.append(f"-Zkmiri-toml={toml}")
         extra += shlex.split(env.get("KMIRI_FLAGS", ""))
-        command += head + extra + tail
+        command += head + extra
     os.execvpe(command[0], command, env)
 
 
