@@ -47,6 +47,7 @@ pub(crate) static mut INIT_HEAP_DONE: bool = false;
 pub(crate) static mut INIT_VFS_DONE: bool = false;
 
 // See https://github.com/rust-lang/rust/pull/134213 for more details about naked function.
+#[cfg(not(target_board = "kmiri"))]
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 pub unsafe extern "C" fn _start() {
@@ -54,6 +55,10 @@ pub unsafe extern "C" fn _start() {
     // cores, arch_bootstrap should continue with `init`.
     crate::arch_bootstrap!(__sys_stack_start, __sys_stack_end, init);
 }
+
+// KMiri has an entry function of its own instead.
+#[cfg(target_board = "kmiri")]
+crate::arch_bootstrap!(__sys_stack_start, __sys_stack_end, init);
 
 unsafe extern "C" {
     pub static __init_array_start: extern "C" fn();

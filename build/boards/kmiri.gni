@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# The kernel interpreted by KMiri on a riscv64 machine without MMU, modelled
-# after qemu_riscv64. Nothing is linked or run in QEMU; the kernel binary is
+# The kernel interpreted by KMiri on a machine without MMU, compiled for
+# riscv64. Nothing is linked or run in QEMU; the kernel binary is
 # interpreted, see //build/toolchain:kmiri_riscv64.
 board_default_toolchain = "kmiri_riscv64"
 default_linker_script = "//kernel/kernel/src/boards/qemu_riscv64/link.x"

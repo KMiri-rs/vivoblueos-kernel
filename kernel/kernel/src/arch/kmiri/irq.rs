@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Same interrupt numbering as riscv.
+// The number of an interrupt is that of its line. The kernel counts interrupts
+// by it.
 
 #[derive(Debug, Copy, Clone, Eq, Ord, PartialOrd, PartialEq)]
 #[repr(transparent)]
