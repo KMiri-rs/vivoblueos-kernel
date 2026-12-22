@@ -18,6 +18,9 @@
 //! deciding where blocks go. In a native build these functions only return
 //! their pointer argument.
 
+/// The layout for `died` when who frees is not told it, such as C's `free`.
+pub(in crate::allocator) const LAYOUT_UNKNOWN: Option<core::alloc::Layout> = None;
+
 #[cfg(not(miri))]
 mod imp {
     use core::alloc::Layout;
@@ -28,7 +31,7 @@ mod imp {
     }
 
     #[inline(always)]
-    pub(in crate::allocator) fn died(ptr: *mut u8) -> *mut u8 {
+    pub(in crate::allocator) fn died(ptr: *mut u8, _layout: Option<Layout>) -> *mut u8 {
         ptr
     }
 
@@ -54,7 +57,7 @@ mod imp {
 
     unsafe extern "Rust" {
         fn kern_miri_object_born(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
-        fn kern_miri_object_died(ptr: *mut u8) -> *mut u8;
+        fn kern_miri_object_died(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
         fn kern_miri_object_realloc_begin(ptr: *mut u8) -> *mut u8;
         fn kern_miri_object_realloc_end(
             old: *mut u8,
@@ -74,11 +77,18 @@ mod imp {
         unsafe { kern_miri_object_born(ptr, layout.size(), layout.align()) }
     }
 
-    /// Before the block at `ptr` goes back to the allocator. Returns the
+    /// What KMiri takes for both size and alignment if they are unknown.
+    const KMIRI_LAYOUT_UNKNOWN: usize = usize::MAX;
+
+    /// Before the block at `ptr` goes back to the allocator. KMiri reports a
+    /// `layout` other than the one the block was handed out for. Returns the
     /// pointer to pass to the allocator.
-    pub(in crate::allocator) fn died(ptr: *mut u8) -> *mut u8 {
+    pub(in crate::allocator) fn died(ptr: *mut u8, layout: Option<Layout>) -> *mut u8 {
+        let (size, align) = layout.map_or((KMIRI_LAYOUT_UNKNOWN, KMIRI_LAYOUT_UNKNOWN), |l| {
+            (l.size(), l.align())
+        });
         // SAFETY: The caller frees the block at `ptr`.
-        unsafe { kern_miri_object_died(ptr) }
+        unsafe { kern_miri_object_died(ptr, size, align) }
     }
 
     /// Before the allocator reallocates the block at `ptr`. Returns the
