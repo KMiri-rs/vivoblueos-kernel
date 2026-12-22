@@ -74,7 +74,7 @@ unsafe impl GlobalAlloc for KernelAllocator {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: GlobalAlloc's caller supplies a live allocation and its layout.
-        unsafe { HEAP.dealloc(notify::died(ptr, notify::LAYOUT_UNKNOWN), layout) };
+        unsafe { HEAP.dealloc(notify::died(ptr, Some(layout)), layout) };
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
