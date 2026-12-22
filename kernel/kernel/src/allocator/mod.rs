@@ -74,7 +74,7 @@ unsafe impl GlobalAlloc for KernelAllocator {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: GlobalAlloc's caller supplies a live allocation and its layout.
-        unsafe { HEAP.dealloc(notify::died(ptr), layout) };
+        unsafe { HEAP.dealloc(notify::died(ptr, notify::LAYOUT_UNKNOWN), layout) };
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
@@ -150,7 +150,7 @@ pub fn free(ptr: *mut u8) {
     if core::intrinsics::unlikely(ptr.is_null()) {
         return;
     }
-    unsafe { HEAP.deallocate_unknown_align(notify::died(ptr)) };
+    unsafe { HEAP.deallocate_unknown_align(notify::died(ptr, notify::LAYOUT_UNKNOWN)) };
 }
 
 /// Reallocate memory pointed by ptr to have a new size.
@@ -237,7 +237,7 @@ pub fn free_align(ptr: *mut u8, align: usize) {
     }
     unsafe {
         let layout = Layout::from_size_align_unchecked(0, align);
-        HEAP.dealloc(notify::died(ptr), layout);
+        HEAP.dealloc(notify::died(ptr, notify::LAYOUT_UNKNOWN), layout);
     }
 }
 
