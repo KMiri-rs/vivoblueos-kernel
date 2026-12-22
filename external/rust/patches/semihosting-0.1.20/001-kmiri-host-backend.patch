@@ -27,15 +27,15 @@
 +
 +use core::{
 +    ffi::c_void,
-+    ptr::{copy_nonoverlapping, null_mut, with_exposed_provenance, without_provenance_mut},
++    ptr::{copy_nonoverlapping, null_mut, without_provenance_mut},
 +};
 +
 +use super::{OperationNumber, ParamRegR, ParamRegW, RetReg};
 +
 +extern "Rust" {
-+    fn kern_miri_console_write(ptr: *const u8, len: usize);
++    fn kmiri_console_write(ptr: *const u8, len: usize);
 +    fn kern_miri_power_off(code: u32) -> !;
-+    fn kern_miri_cmdline(len: *mut usize) -> usize;
++    fn kmiri_cmdline(len: *mut usize) -> *const u8;
 +}
 +
 +const OPEN: u32 = OperationNumber::SYS_OPEN.0;
@@ -61,7 +61,7 @@
 +            // command line and the size is its length without the NUL.
 +            GET_CMDLINE => {
 +                let mut len = 0;
-+                let cmdline = with_exposed_provenance::<u8>(kern_miri_cmdline(&mut len));
++                let cmdline = kmiri_cmdline(&mut len);
 +                if len >= field(param, 1).addr() {
 +                    return RetReg(without_provenance_mut(usize::MAX));
 +                }
@@ -86,7 +86,7 @@
 +            CLOSE => RetReg(null_mut()),
 +            // Block: handle, buffer, length. Returns how many bytes are left.
 +            WRITE => {
-+                kern_miri_console_write(field(param, 1).cast(), field(param, 2).addr());
++                kmiri_console_write(field(param, 1).cast(), field(param, 2).addr());
 +                RetReg(null_mut())
 +            }
 +            // Block, on a 64-bit target: reason, status.

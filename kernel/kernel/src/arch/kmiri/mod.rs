@@ -370,7 +370,9 @@ impl Context {
 macro_rules! arch_bootstrap {
     ($stack_start:path, $stack_end:path, $cont:path) => {
         #[unsafe(no_mangle)]
-        fn miri_start(_argc: isize, _argv: *const *const u8) -> isize {
+        fn miri_start(argc: isize, argv: *const *const u8) -> isize {
+            // SAFETY: These are the arguments of `miri_start`.
+            unsafe { $crate::arch::kmiri::take_boot_info(argc, argv) };
             fn secondary_cpu(_: usize) {
                 $cont();
             }
@@ -380,6 +382,42 @@ macro_rules! arch_bootstrap {
             0
         }
     };
+}
+
+/// What KMiri tells the kernel when it starts it (KMiri's `src/mirch/boot_info.rs`), as an array
+/// of words.
+static BOOT_INFO: core::sync::atomic::AtomicPtr<usize> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Keeps what follows the null pointer at the end of the arguments of `miri_start`.
+///
+/// # Safety
+///
+/// They are the arguments of `miri_start`.
+pub unsafe fn take_boot_info(argc: isize, argv: *const *const u8) {
+    let info = unsafe { *argv.offset(argc + 1) } as *mut usize;
+    assert_eq!(unsafe { *info }, 1, "boot information of another KMiri");
+    BOOT_INFO.store(info, Ordering::Release);
+}
+
+/// Shows the `len` bytes at `ptr` on the console, a UART that is always ready.
+#[unsafe(no_mangle)]
+unsafe extern "Rust" fn kmiri_console_write(ptr: *const u8, len: usize) {
+    let info = BOOT_INFO.load(Ordering::Acquire);
+    let register = unsafe { *info.add(12).cast::<*mut u8>() };
+    for i in 0..len {
+        unsafe { register.write_volatile(*ptr.add(i)) };
+    }
+}
+
+/// The kernel command line, null without one; its length goes to `len`.
+#[unsafe(no_mangle)]
+unsafe extern "Rust" fn kmiri_cmdline(len: *mut usize) -> *const u8 {
+    let info = BOOT_INFO.load(Ordering::Acquire);
+    unsafe {
+        *len = *info.add(9);
+        *info.add(8).cast::<*const u8>()
+    }
 }
 
 /// Per-CPU boot stack size.
