@@ -23,7 +23,7 @@ use blueos_hal::{
 };
 
 unsafe extern "Rust" {
-    fn kern_miri_console_write(ptr: *const u8, len: usize);
+    fn kmiri_console_write(ptr: *const u8, len: usize);
 }
 
 pub struct Console;
@@ -50,7 +50,7 @@ impl Has8bitDataReg for Console {
     }
 
     fn write_data8(&self, data: u8) {
-        unsafe { kern_miri_console_write(&data, 1) }
+        unsafe { kmiri_console_write(&data, 1) }
     }
 
     fn is_data_ready(&self) -> bool {
