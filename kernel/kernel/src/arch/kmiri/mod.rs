@@ -17,10 +17,10 @@
 //! native layer does with inline assembly (the interrupt enable bit, the CPU
 //! id, the context switch, waiting for an interrupt) is a primitive here.
 //! Nothing of a real processor is in it, whichever one the kernel is compiled
-//! for. Nothing outside this module, `boards/kmiri` and `allocator/notify.rs`
-//! knows about KMiri.
+//! for. Nothing else in the kernel crate calls KMiri, except `boards/kmiri`.
 
 pub(crate) mod irq;
+pub(crate) mod memory_hooks;
 
 use crate::{
     irq as sysirq, scheduler, scheduler::ContextSwitchHookHolder, thread, thread::Thread,
