@@ -22,11 +22,6 @@ use crate::{arch, scheduler, support::SmpStagedInit};
 use blueos_hal::clock::Clock;
 use console::Console;
 
-unsafe extern "Rust" {
-    fn kern_miri_time_now() -> u64;
-    fn kern_miri_timer_set(deadline: u64);
-}
-
 pub const PHYS_DRAM_BASE: usize = 0x8000_0000;
 pub const PHYS_DRAM_SIZE: usize = 128 * 1024 * 1024;
 
@@ -39,15 +34,15 @@ impl Clock for ClockImpl {
     }
 
     fn estimate_current_cycles() -> u64 {
-        unsafe { kern_miri_time_now() }
+        arch::time_now()
     }
 
     fn interrupt_at(moment: u64) {
-        unsafe { kern_miri_timer_set(moment) }
+        arch::set_timer(moment)
     }
 
     fn stop() {
-        unsafe { kern_miri_timer_set(u64::MAX) }
+        arch::set_timer(u64::MAX)
     }
 }
 

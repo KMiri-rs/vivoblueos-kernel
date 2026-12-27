@@ -17,7 +17,7 @@
 //! native layer does with inline assembly (the interrupt enable bit, the CPU
 //! id, the context switch, waiting for an interrupt) is a primitive here.
 //! Nothing of a real processor is in it, whichever one the kernel is compiled
-//! for. Nothing else in the kernel crate calls KMiri, except `boards/kmiri`.
+//! for. Nothing else calls KMiri: `boards/kmiri` calls functions of this layer.
 
 pub(crate) mod irq;
 pub(crate) mod memory_hooks;
@@ -56,6 +56,9 @@ unsafe extern "Rust" {
         stack_end: usize,
         stack_size: usize,
     );
+    fn kern_miri_time_now() -> u64;
+    fn kern_miri_timer_set(deadline: u64);
+    fn kern_miri_power_off(code: u32) -> !;
 }
 
 // Set in an interrupt, consumed on the way out of it.
@@ -418,6 +421,22 @@ unsafe extern "Rust" fn kmiri_cmdline(len: *mut usize) -> *const u8 {
         *len = *info.add(9);
         *info.add(8).cast::<*const u8>()
     }
+}
+
+/// Turns the machine off with the exit status `code`.
+#[unsafe(no_mangle)]
+unsafe extern "Rust" fn kmiri_power_off(code: u32) -> ! {
+    unsafe { kern_miri_power_off(code) }
+}
+
+/// The time of the machine, in nanoseconds.
+pub(crate) fn time_now() -> u64 {
+    unsafe { kern_miri_time_now() }
+}
+
+/// Has the timer of this CPU go off at `deadline`, in nanoseconds; `u64::MAX` stops it.
+pub(crate) fn set_timer(deadline: u64) {
+    unsafe { kern_miri_timer_set(deadline) }
 }
 
 /// Per-CPU boot stack size.
