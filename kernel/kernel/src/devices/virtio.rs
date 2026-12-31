@@ -83,6 +83,38 @@ fn find_virtio_mmio_devices(fdt: &Fdt) {
     }
 }
 
+/// Initializes the devices that KMiri lists at boot: its machine has no device tree.
+#[cfg(target_board = "kmiri")]
+pub fn init_virtio_from_boot_info() {
+    for (base, size) in crate::arch::virtio_mmio_devices() {
+        let header = NonNull::new(
+            kernel_phys_to_virt(PhysicalAddress::new(base)).into_raw() as *mut VirtIOHeader
+        )
+        .unwrap();
+        // SAFETY: These are the registers of a virtio device over MMIO, which nothing
+        // else uses.
+        match unsafe { MmioTransport::new(header, size) } {
+            Err(MmioError::InvalidDeviceID(DeviceTypeError::InvalidDeviceType(0))) => {
+                warn!("Ignoring VirtIO device with zero device ID.");
+            }
+            Err(e) => {
+                warn!("Error creating VirtIO transport: {}", e);
+            }
+            Ok(transport) => init_virtio_device(transport.into()),
+        }
+    }
+}
+
+/// `direction` as `kern_miri_dma_map` takes it.
+#[cfg(target_board = "kmiri")]
+fn dma_direction(direction: BufferDirection) -> usize {
+    match direction {
+        BufferDirection::DriverToDevice => 0,
+        BufferDirection::DeviceToDriver => 1,
+        BufferDirection::Both => 2,
+    }
+}
+
 fn init_virtio_device(transport: SomeTransport<'static>) {
     match transport.device_type() {
         DeviceType::Network => {
@@ -112,11 +144,26 @@ unsafe impl Hal for VirtioHal {
             handle_alloc_error(layout);
         }
         let paddr = kernel_virt_to_phys(VirtualAddress::new(vaddr as usize)).into_raw();
+        #[cfg(target_board = "kmiri")]
+        // SAFETY: The driver gives these new pages to the device.
+        unsafe {
+            crate::arch::kern_miri_dma_map(
+                paddr,
+                vaddr,
+                pages * PAGE_SIZE,
+                dma_direction(_direction),
+            )
+        };
         let vaddr = NonNull::new(vaddr).unwrap();
         (paddr, vaddr)
     }
 
     unsafe fn dma_dealloc(_paddr: PhysAddr, vaddr: NonNull<u8>, pages: usize) -> i32 {
+        #[cfg(target_board = "kmiri")]
+        // SAFETY: The device no longer uses the pages, which `dma_alloc` gave to it.
+        unsafe {
+            crate::arch::kern_miri_dma_unmap(_paddr, pages * PAGE_SIZE)
+        };
         let layout = Layout::from_size_align(pages * PAGE_SIZE, PAGE_SIZE).unwrap();
         unsafe { dealloc(vaddr.as_ptr(), layout) };
         0
@@ -130,10 +177,26 @@ unsafe impl Hal for VirtioHal {
     unsafe fn share(buffer: NonNull<[u8]>, _direction: BufferDirection) -> PhysAddr {
         let vaddr = buffer.as_ptr() as *mut u8 as usize;
         // Nothing to do
-        kernel_virt_to_phys(VirtualAddress::new(vaddr)).into_raw()
+        let paddr = kernel_virt_to_phys(VirtualAddress::new(vaddr)).into_raw();
+        #[cfg(target_board = "kmiri")]
+        // SAFETY: The driver gives the buffer to the device until `unshare`.
+        unsafe {
+            crate::arch::kern_miri_dma_map(
+                paddr,
+                buffer.as_ptr().cast(),
+                buffer.len(),
+                dma_direction(_direction),
+            )
+        };
+        paddr
     }
 
     unsafe fn unshare(_paddr: PhysAddr, _buffer: NonNull<[u8]>, _direction: BufferDirection) {
+        #[cfg(target_board = "kmiri")]
+        // SAFETY: The device is done with the buffer, which `share` gave to it.
+        unsafe {
+            crate::arch::kern_miri_dma_unmap(_paddr, _buffer.len())
+        };
         // Nothing to do, as the host already has access to all memory and we didn't copy the buffer
         // anywhere else.
     }

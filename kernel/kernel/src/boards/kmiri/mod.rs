@@ -14,7 +14,8 @@
 
 //! The board of the KMiri machine (see `arch/kmiri`): a console, the timer of
 //! the machine, and RAM where KMiri's machine description
-//! (`blueos/kmiri.toml` of KMiri-rs) has it. No device has an interrupt line.
+//! (`blueos/kmiri.toml` of KMiri-rs) has it. Its virtio devices are
+//! those that KMiri lists at boot; their interrupt lines stay masked.
 
 mod console;
 

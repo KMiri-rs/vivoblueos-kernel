@@ -34,6 +34,14 @@ use core::{
 const NUM_CORES: usize = blueos_kconfig::CONFIG_NUM_CORES as usize;
 
 unsafe extern "Rust" {
+    // The DMA layer of the virtio drivers calls these where it gives memory to a
+    // device and takes it back. The device reads the memory (`direction` 0),
+    // writes it (1), or both (2).
+    #[cfg(virtio)]
+    pub(crate) fn kern_miri_dma_map(daddr: usize, ptr: *mut u8, len: usize, direction: usize);
+    #[cfg(virtio)]
+    pub(crate) fn kern_miri_dma_unmap(daddr: usize, len: usize);
+
     fn kern_miri_irq_is_enabled() -> bool;
     fn kern_miri_irq_disable();
     fn kern_miri_irq_enable();
@@ -224,7 +232,7 @@ fn irq_entry(kind: u32, line: u32) {
         }
         // Only ends the wait in `idle`.
         IPI => false,
-        // The board has no device with a line.
+        // The lines of the devices stay masked: their drivers poll.
         _ => unreachable!("kmiri: unexpected interrupt {kind} of line {line}"),
     };
     // A thread that switched away left the interrupt level when it was switched
@@ -401,6 +409,21 @@ pub unsafe fn take_boot_info(argc: isize, argv: *const *const u8) {
     let info = unsafe { *argv.offset(argc + 1) } as *mut usize;
     assert_eq!(unsafe { *info }, 1, "boot information of another KMiri");
     BOOT_INFO.store(info, Ordering::Release);
+}
+
+/// The devices of the machine, all of them virtio over MMIO: the physical address
+/// and the length of the registers of each.
+#[cfg(virtio)]
+pub(crate) fn virtio_mmio_devices() -> impl Iterator<Item = (usize, usize)> {
+    let info = BOOT_INFO.load(Ordering::Acquire);
+    // SAFETY: Words 6 and 7 are a pointer to the entries of the devices and their
+    // number. They stay valid and unchanged.
+    let (entries, count) = unsafe { (*info.add(6).cast::<*const [usize; 3]>(), *info.add(7)) };
+    (0..count).map(move |i| {
+        // SAFETY: As above; `i` is below the number of entries.
+        let [base, size, _line] = unsafe { *entries.add(i) };
+        (base, size)
+    })
 }
 
 /// Shows the `len` bytes at `ptr` on the console, a UART that is always ready.
