@@ -109,7 +109,9 @@ extern "C" fn init() {
         Err(err) => panic!("Failed to init console: {}", crate::error::Error::from(err)),
     }
 
-    #[cfg(virtio)]
+    #[cfg(all(virtio, target_board = "kmiri"))]
+    crate::devices::virtio::init_virtio_from_boot_info();
+    #[cfg(all(virtio, not(target_board = "kmiri")))]
     {
         use crate::devices::virtio;
         use flat_device_tree::Fdt;
