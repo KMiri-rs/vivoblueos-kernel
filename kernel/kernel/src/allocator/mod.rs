@@ -52,7 +52,10 @@ pub use slab::heap::DynamicSlabHeap;
 
 pub use allocator_crate::MemoryInfo;
 
-mod memory_hooks;
+// A C free does not supply the allocation's layout. KMiri checks it when
+// both fields are known, as for GlobalAlloc::dealloc.
+#[cfg(target_board = "kmiri")]
+const UNKNOWN_LAYOUT: usize = usize::MAX;
 
 pub struct KernelAllocator;
 static_arc! {
@@ -66,26 +69,39 @@ static_arc! {
 
 unsafe impl GlobalAlloc for KernelAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let ptr = HEAP
-            .alloc(layout)
-            .map_or(ptr::null_mut(), |ptr| ptr.as_ptr());
-        memory_hooks::object_allocated(ptr, layout.size(), layout.align())
+        let Some(block) = HEAP.alloc(layout) else {
+            return ptr::null_mut();
+        };
+        let ptr = block.as_ptr();
+        // SAFETY: A successful allocation fits the requested layout.
+        #[cfg(target_board = "kmiri")]
+        let ptr = unsafe { crate::arch::kern_miri_object_born(ptr, layout.size(), layout.align()) };
+        ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: GlobalAlloc's caller supplies a live allocation and its layout.
         unsafe {
-            let ptr = memory_hooks::object_freed(ptr, Some((layout.size(), layout.align())));
+            #[cfg(target_board = "kmiri")]
+            let ptr = crate::arch::kern_miri_object_died(ptr, layout.size(), layout.align());
             HEAP.dealloc(ptr, layout);
         }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
-        let block = memory_hooks::object_realloc_begin(ptr);
+        let block = ptr;
+        #[cfg(target_board = "kmiri")]
+        // SAFETY: Give the allocator access to the live block during the resize.
+        let block = unsafe { crate::arch::kern_miri_object_realloc_begin(block) };
         // SAFETY: GlobalAlloc's caller supplies a live allocation and a valid new size.
         let new = unsafe { HEAP.realloc(block, old_layout, new_size) }
             .map_or(ptr::null_mut(), |ptr| ptr.as_ptr());
-        memory_hooks::object_realloc_end(ptr, new, new_size, old_layout.align())
+        // SAFETY: Pair the begin even on failure. A null result restores the old object.
+        #[cfg(target_board = "kmiri")]
+        let new = unsafe {
+            crate::arch::kern_miri_object_realloc_end(ptr, new, new_size, old_layout.align())
+        };
+        new
     }
 }
 
@@ -138,10 +154,14 @@ pub fn malloc(size: usize) -> *mut u8 {
     }
     const ALIGN: usize = core::mem::size_of::<usize>();
     let layout = Layout::from_size_align(size, ALIGN).unwrap();
-    let ptr = HEAP
-        .alloc(layout)
-        .map_or(ptr::null_mut(), |allocation| allocation.as_ptr());
-    memory_hooks::object_allocated(ptr, layout.size(), layout.align())
+    let Some(block) = HEAP.alloc(layout) else {
+        return ptr::null_mut();
+    };
+    let ptr = block.as_ptr();
+    // SAFETY: A successful allocation fits the requested layout.
+    #[cfg(target_board = "kmiri")]
+    let ptr = unsafe { crate::arch::kern_miri_object_born(ptr, layout.size(), layout.align()) };
+    ptr
 }
 
 /// Free previously allocated memory pointed by ptr.
@@ -153,7 +173,12 @@ pub fn free(ptr: *mut u8) {
     if core::intrinsics::unlikely(ptr.is_null()) {
         return;
     }
-    unsafe { HEAP.deallocate_unknown_align(memory_hooks::object_freed(ptr, None)) };
+    // SAFETY: The caller gives back a live allocation, without its layout.
+    unsafe {
+        #[cfg(target_board = "kmiri")]
+        let ptr = crate::arch::kern_miri_object_died(ptr, UNKNOWN_LAYOUT, UNKNOWN_LAYOUT);
+        HEAP.deallocate_unknown_align(ptr);
+    }
 }
 
 /// Reallocate memory pointed by ptr to have a new size.
@@ -170,14 +195,20 @@ pub fn realloc(ptr: *mut u8, newsize: usize) -> *mut u8 {
     if ptr.is_null() {
         return malloc(newsize);
     }
-    // Blocks from `malloc` are aligned to a word; so is the reallocated one.
-    const ALIGN: usize = core::mem::size_of::<usize>();
-    let block = memory_hooks::object_realloc_begin(ptr);
+    let block = ptr;
+    #[cfg(target_board = "kmiri")]
+    // SAFETY: Give the allocator access to the live block during the resize.
+    let block = unsafe { crate::arch::kern_miri_object_realloc_begin(block) };
     let new = unsafe {
         HEAP.realloc_unknown_align(block, newsize)
             .map_or(ptr::null_mut(), |ptr| ptr.as_ptr())
     };
-    memory_hooks::object_realloc_end(ptr, new, newsize, ALIGN)
+    // SAFETY: Pair the begin even on failure. A null result restores the old object.
+    #[cfg(target_board = "kmiri")]
+    let new = unsafe {
+        crate::arch::kern_miri_object_realloc_end(ptr, new, newsize, core::mem::size_of::<usize>())
+    };
+    new
 }
 
 /// Allocates memory for an array of elements and initializes all bytes in this block to zero.
@@ -200,8 +231,12 @@ pub fn calloc(count: usize, size: usize) -> *mut u8 {
     const ALIGN: usize = core::mem::size_of::<usize>();
     if let Ok(layout) = Layout::from_size_align(required_size, ALIGN) {
         if let Some(alloc_ptr) = HEAP.alloc(layout) {
-            let alloc_ptr =
-                memory_hooks::object_allocated(alloc_ptr.as_ptr(), layout.size(), layout.align());
+            let alloc_ptr = alloc_ptr.as_ptr();
+            // SAFETY: Register the new object before initializing its bytes.
+            #[cfg(target_board = "kmiri")]
+            let alloc_ptr = unsafe {
+                crate::arch::kern_miri_object_born(alloc_ptr, layout.size(), layout.align())
+            };
             unsafe { ptr::write_bytes(alloc_ptr, 0, required_size) };
             alloc_ptr
         } else {
@@ -224,10 +259,14 @@ pub fn malloc_align(size: usize, align: usize) -> *mut u8 {
     }
 
     let layout = Layout::from_size_align(size, align).unwrap();
-    let ptr = HEAP
-        .alloc(layout)
-        .map_or(ptr::null_mut(), |allocation| allocation.as_ptr());
-    memory_hooks::object_allocated(ptr, layout.size(), layout.align())
+    let Some(block) = HEAP.alloc(layout) else {
+        return ptr::null_mut();
+    };
+    let ptr = block.as_ptr();
+    // SAFETY: A successful allocation fits the requested layout.
+    #[cfg(target_board = "kmiri")]
+    let ptr = unsafe { crate::arch::kern_miri_object_born(ptr, layout.size(), layout.align()) };
+    ptr
 }
 
 /// Deallocates memory that was allocated using `malloc_align`.
@@ -241,7 +280,9 @@ pub fn free_align(ptr: *mut u8, align: usize) {
     }
     unsafe {
         let layout = Layout::from_size_align_unchecked(0, align);
-        HEAP.dealloc(memory_hooks::object_freed(ptr, None), layout);
+        #[cfg(target_board = "kmiri")]
+        let ptr = crate::arch::kern_miri_object_died(ptr, UNKNOWN_LAYOUT, UNKNOWN_LAYOUT);
+        HEAP.dealloc(ptr, layout);
     }
 }
 
