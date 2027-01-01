@@ -17,10 +17,10 @@
 //! native layer does with inline assembly (the interrupt enable bit, the CPU
 //! id, the context switch, waiting for an interrupt) is a primitive here.
 //! Nothing of a real processor is in it, whichever one the kernel is compiled
-//! for. Nothing else calls KMiri: `boards/kmiri` calls functions of this layer.
+//! for. The KMiri board uses this layer for hardware operations. The allocator
+//! calls the object primitives directly when ownership changes.
 
 pub(crate) mod irq;
-pub(crate) mod memory_hooks;
 
 use crate::{
     irq as sysirq, scheduler, scheduler::ContextSwitchHookHolder, thread, thread::Thread,
@@ -34,6 +34,18 @@ use core::{
 const NUM_CORES: usize = blueos_kconfig::CONFIG_NUM_CORES as usize;
 
 unsafe extern "Rust" {
+    // Only the KMiri board builds these declarations. The pointer returned
+    // by each operation is the one to use after the ownership transition.
+    pub(crate) fn kern_miri_object_born(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
+    pub(crate) fn kern_miri_object_died(ptr: *mut u8, size: usize, align: usize) -> *mut u8;
+    pub(crate) fn kern_miri_object_realloc_begin(ptr: *mut u8) -> *mut u8;
+    pub(crate) fn kern_miri_object_realloc_end(
+        old: *mut u8,
+        new: *mut u8,
+        size: usize,
+        align: usize,
+    ) -> *mut u8;
+
     fn kern_miri_irq_is_enabled() -> bool;
     fn kern_miri_irq_disable();
     fn kern_miri_irq_enable();
